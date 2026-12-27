@@ -40,7 +40,13 @@ def _resolve_creds_path() -> Optional[Path]:
 
 
 class VertexGeminiClient:
-    def __init__(self, model: str = "gemini-2.5-flash", location: str = "us-central1") -> None:
+    def __init__(
+        self,
+        model: str = "gemini-2.5-flash",
+        location: str = "us-central1",
+        thinking_budget: int = 2048,
+        default_max_tokens: int = 4096,
+    ) -> None:
         import requests
         from google.auth.transport.requests import Request
         from google.oauth2 import service_account
@@ -52,18 +58,21 @@ class VertexGeminiClient:
         self.project_id = info["project_id"]
         self.model = model
         self.location = location
+        self.thinking_budget = int(thinking_budget)
+        self.default_max_tokens = int(default_max_tokens)
         self._requests = requests
         self._request_adapter = Request()
         self._creds = service_account.Credentials.from_service_account_info(
             info, scopes=["https://www.googleapis.com/auth/cloud-platform"]
         )
 
-    def complete(self, prompt: str, temperature: float = 0.2, max_tokens: int = 2048) -> str:
+    def complete(self, prompt: str, temperature: float = 0.2, max_tokens: Optional[int] = None) -> str:
         url = (
             f"https://{self.location}-aiplatform.googleapis.com/v1/"
             f"projects/{self.project_id}/locations/{self.location}/"
             f"publishers/google/models/{self.model}:generateContent"
         )
+        tok_limit = self.default_max_tokens if max_tokens is None else int(max_tokens)
         for attempt in range(2):
             if not self._creds.valid:
                 self._creds.refresh(self._request_adapter)
@@ -74,11 +83,11 @@ class VertexGeminiClient:
                     "contents": [{"role": "user", "parts": [{"text": prompt}]}],
                     "generationConfig": {
                         "temperature": temperature,
-                        "maxOutputTokens": max_tokens,
-                        "thinkingConfig": {"thinkingBudget": 0},
+                        "maxOutputTokens": tok_limit,
+                        "thinkingConfig": {"thinkingBudget": self.thinking_budget},
                     },
                 },
-                timeout=60,
+                timeout=90,
             )
             if resp.status_code == 429 and attempt == 0:
                 time.sleep(2.0)
@@ -88,7 +97,7 @@ class VertexGeminiClient:
             data = resp.json()
             cand = (data.get("candidates") or [{}])[0]
             parts = (cand.get("content") or {}).get("parts") or []
-            return "".join(str(p.get("text", "")) for p in parts)
+            return "".join(str(p.get("text", "")) for p in parts if not p.get("thought"))
         raise RuntimeError("Vertex AI failed after retry")
 
 
@@ -237,7 +246,7 @@ def solve_direct(client: VertexGeminiClient, task: Dict[str, Any]) -> bool:
         f"{_format_task_prompt(task)}\n\n"
         "Predict the exact Test OUTPUT grid. Return ONLY a JSON 2D array of integers, e.g. [[1, 0], [0, 1]]."
     )
-    text = client.complete(prompt, temperature=0.0, max_tokens=2048)
+    text = client.complete(prompt, temperature=0.0)
     pred = _extract_grid_json(text)
     return pred == task["test"][0]["output"]
 
@@ -257,7 +266,7 @@ def solve_glyph_mdl(
         "Prefer the shortest, simplest rule that explains all training examples. "
         "Put each candidate in its own ```python ... ``` block."
     )
-    candidates = _extract_python_candidates(client.complete(p1, temperature=0.2, max_tokens=2048))
+    candidates = _extract_python_candidates(client.complete(p1, temperature=0.2))
 
     verified: List[Tuple[int, str]] = []
     best_near: Optional[Tuple[int, str, str]] = None
@@ -279,7 +288,7 @@ def solve_glyph_mdl(
             f"Failure:\n{prev_err}\n\n"
             "Propose 2 concise, corrected `def transform(grid):` candidates in ```python ... ``` blocks."
         )
-        for code in _extract_python_candidates(client.complete(p2, temperature=0.2, max_tokens=2048))[:2]:
+        for code in _extract_python_candidates(client.complete(p2, temperature=0.2))[:2]:
             ok, total, _ = verify_candidate(code, train_pairs)
             if ok == total:
                 verified.append((_mdl_code_length(code), code))
@@ -295,8 +304,18 @@ def solve_glyph_mdl(
     return True, test_solved, mdl_len
 
 
-def run_benchmark(data_dir: Path = DATA_DIR, model: str = "gemini-2.5-flash") -> int:
-    client = VertexGeminiClient(model=model)
+def run_benchmark(
+    data_dir: Path = DATA_DIR,
+    model: str = "gemini-2.5-flash",
+    thinking_budget: int = 2048,
+    max_tokens: int = 4096,
+    out_path: Path = RESULTS_PATH,
+) -> int:
+    client = VertexGeminiClient(
+        model=model,
+        thinking_budget=thinking_budget,
+        default_max_tokens=max_tokens,
+    )
     paths = sorted(data_dir.glob("*.json"))
     if not paths:
         raise SystemExit(f"No ARC tasks found in {data_dir}")
@@ -333,14 +352,16 @@ def run_benchmark(data_dir: Path = DATA_DIR, model: str = "gemini-2.5-flash") ->
 
     summary = {
         "model": model,
+        "thinking_budget": thinking_budget,
+        "max_tokens": max_tokens,
         "task_count": len(paths),
         "direct_solved": direct_solved,
         "glyph_mdl_train_verified": mdl_train_verified,
         "glyph_mdl_test_solved": mdl_test_solved,
         "tasks": rows,
     }
-    RESULTS_PATH.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print("\n=== ARC-AGI Eval-20 Summary ===")
+    out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(f"\n=== ARC-AGI Eval-20 Summary (thinkingBudget={thinking_budget}) ===")
     print(f"Raw {model} (Direct):             {direct_solved}/{len(paths)}")
     print(f"GlyphCode MDL + Verifier + {model}: {mdl_test_solved}/{len(paths)} (train_verified={mdl_train_verified}/{len(paths)})")
     return 0
@@ -350,8 +371,17 @@ def main() -> int:
     p = argparse.ArgumentParser(description="ARC-AGI Eval-20 Head-to-Head Vertex Benchmark")
     p.add_argument("--data-dir", type=Path, default=DATA_DIR)
     p.add_argument("--model", default="gemini-2.5-flash")
+    p.add_argument("--thinking-budget", type=int, default=2048)
+    p.add_argument("--max-tokens", type=int, default=4096)
+    p.add_argument("--out", type=Path, default=RESULTS_PATH)
     args = p.parse_args()
-    return run_benchmark(data_dir=args.data_dir, model=args.model)
+    return run_benchmark(
+        data_dir=args.data_dir,
+        model=args.model,
+        thinking_budget=args.thinking_budget,
+        max_tokens=args.max_tokens,
+        out_path=args.out,
+    )
 
 
 if __name__ == "__main__":

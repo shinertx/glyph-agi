@@ -37,7 +37,10 @@ python3 bench.py --full   # Full pre-registered suite (10 seeds, 100 random cont
     - **Pure Zero-Data `GlyphCode` MDL** (`arc_mdl_solver.py`, 16 generic grid primitives, zero LLM, zero training data): **`1/20`** (`0c786b71` via `rot180 -> mirror_h_concat -> mirror_v_concat` in `10.69s` — a task `gemini-2.5-flash` failed).
     - **Raw `gemini-2.5-flash` Direct** (`arc_llm_bench.py`, `thinkingBudget=0`): **`2/20`** (`00576224`, `0607ce86`).
     - **`GlyphCode` MDL + Verifier + `gemini-2.5-flash`** (`thinkingBudget=0`, 1 refinement round): **`1/20`** (`00576224`, `train_verified=1/20`).
-    - *Honest takeaway:* Pure zero-data MDL beats raw `gemini-2.5-flash` on pure geometric compositions (`0c786b71`), while `19/20` tasks require richer object/connected-component primitives (for zero-data MDL) or thinking-enabled program synthesis (for the LLM).
+    - **With thinking enabled (`thinkingBudget=2048`, `max_tokens=4096`, `results_eval20_thinking.json`):**
+      - **Raw `gemini-2.5-flash` Direct:** **`5/20`** (`25%`: `00576224`, `009d5c81`, `0607ce86`, `0b17323b`, `0c786b71`).
+      - **`GlyphCode` MDL + Verifier + `gemini-2.5-flash`:** **`6/20`** (`30%`: `00576224`, `009d5c81`, `00dbd492`, `070dd51e`, `0b17323b`, `0bb8deee`; `train_verified=6/20`, 100% test precision on verified programs, solving 3 tasks Direct missed; `8/20` combined).
+    - *Honest takeaway:* Turning thinking on lifted `GlyphCode MDL + Verifier` from `1/20` to `6/20` (`30%`), beating raw `gemini-2.5-flash` (`5/20`) on the exact same 20 tasks with zero overfitting on train-verified programs.
 
 ## Next Open Targets
 
