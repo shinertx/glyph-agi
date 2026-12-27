@@ -1,0 +1,28 @@
+{
+  "timestamp_utc": "2026-12-27T07:41:06Z",
+  "mode": "fast",
+  "all_passed": true,
+  "checks": [
+    {
+      "name": "unit_tests",
+      "passed": true,
+      "seconds": 0.6,
+      "summary": "11 tests OK",
+      "returncode": 0
+    },
+    {
+      "name": "v7_blind_transfer",
+      "passed": true,
+      "seconds": 100.88,
+      "summary": "seeds=3/3 mdl=72/72 shuf=0/72 rand=0/72",
+      "returncode": 0
+    },
+    {
+      "name": "v7_1_schema_transfer",
+      "passed": true,
+      "seconds": 19.89,
+      "summary": "seeds=3/3 rand_max=0.00/16",
+      "returncode": 0
+    }
+  ]
+}
