@@ -11,7 +11,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from blind_physics import infer_blind_binding
-from llm_fork_runner import find_tightest_decision_split
+from llm_fork_runner import find_tightest_decision_split, parse_vertex_logprobs
 from physics_env import BlindPhysicsWorld, simulate_orbit, simulate_transfer
 
 
@@ -78,6 +78,31 @@ class TestBlindPhysics(unittest.TestCase):
             _TokItem(" ", [_TopTok(" ", math.log(0.99)), _TopTok("\n", math.log(0.01))]),
             _TokItem("Hohmann", [_TopTok("Hohmann", math.log(0.55)), _TopTok("radial", math.log(0.45))]),
         ]
+        split = find_tightest_decision_split(items)
+        self.assertIsNotNone(split)
+        assert split is not None
+        self.assertEqual(split["token_a"], "Hohmann")
+        self.assertEqual(split["token_b"], "radial")
+
+    def test_parse_vertex_logprobs_and_split(self) -> None:
+        raw = {
+            "chosenCandidates": [{"token": "The"}, {"token": "Hohmann"}],
+            "topCandidates": [
+                {
+                    "candidates": [
+                        {"token": "The", "logProbability": math.log(0.51)},
+                        {"token": "A", "logProbability": math.log(0.49)},
+                    ]
+                },
+                {
+                    "candidates": [
+                        {"token": "Hohmann", "logProbability": math.log(0.56)},
+                        {"token": "radial", "logProbability": math.log(0.44)},
+                    ]
+                },
+            ],
+        }
+        items = parse_vertex_logprobs(raw)
         split = find_tightest_decision_split(items)
         self.assertIsNotNone(split)
         assert split is not None

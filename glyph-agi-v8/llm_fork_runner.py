@@ -4,15 +4,19 @@ Upgrades the logprob-forking pattern with a stopword/decision-token filter
 so forks happen at genuine strategy or numeric choices rather than grammar filler,
 and supports both `--mode blind` (unseen anonymous channels + optional World A
 compressed schema) and `--mode textbook` (canonical r=1 -> r=2 Hohmann check).
+
+Default provider is Vertex AI (`gemini-2.5-flash` with `responseLogprobs=True`).
 """
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import math
 import os
+from pathlib import Path
 import re
-from typing import Any, Dict, Iterable, Optional
+from typing import Any, Dict, Iterable, List, Optional, Protocol
 
 from blind_physics import infer_blind_binding, learn_compressed_schema
 from physics_env import BlindPhysicsWorld, simulate_transfer
@@ -24,6 +28,155 @@ STOPWORDS = {
     "it", "if", "so", "can", "will", "are", "was", "were", "has", "have",
     "had", "not", "but", "then", "than", "into", "let", "our", "you", "your",
 }
+
+
+@dataclass(frozen=True)
+class TopToken:
+    token: str
+    logprob: float
+
+
+@dataclass(frozen=True)
+class TokenLogprobItem:
+    token: str
+    top_logprobs: List[TopToken]
+
+
+class ForkLLMBackend(Protocol):
+    def generate_with_logprobs(self, prompt: str, max_tokens: int = 256) -> List[TokenLogprobItem]:
+        ...
+
+    def complete(self, prompt: str, temperature: float = 0.2, max_tokens: int = 512) -> str:
+        ...
+
+
+def _resolve_creds_path() -> Optional[Path]:
+    env_val = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+    if env_val and Path(env_val).exists():
+        return Path(env_val)
+    hermes_env = Path.home() / ".hermes" / ".env"
+    if hermes_env.exists():
+        for line in hermes_env.read_text(encoding="utf-8", errors="ignore").splitlines():
+            if line.startswith("GOOGLE_APPLICATION_CREDENTIALS="):
+                cand = line.split("=", 1)[1].strip().strip("\"'")
+                if cand and Path(cand).exists():
+                    return Path(cand)
+    return None
+
+
+def parse_vertex_logprobs(logprobs_result: Dict[str, Any]) -> List[TokenLogprobItem]:
+    """Convert Vertex AI logprobsResult into TokenLogprobItem list."""
+    chosen = logprobs_result.get("chosenCandidates") or []
+    top_steps = logprobs_result.get("topCandidates") or []
+    items: List[TokenLogprobItem] = []
+    for idx, ch in enumerate(chosen):
+        step_top = top_steps[idx].get("candidates", []) if idx < len(top_steps) else []
+        top_list = [
+            TopToken(token=str(c.get("token", "")), logprob=float(c.get("logProbability", -99.0)))
+            for c in step_top
+        ]
+        items.append(TokenLogprobItem(token=str(ch.get("token", "")), top_logprobs=top_list))
+    return items
+
+
+class VertexGeminiBackend:
+    """Vertex AI REST backend using service-account credentials and responseLogprobs."""
+
+    def __init__(self, model: str = "gemini-2.5-flash", location: str = "us-central1") -> None:
+        import requests
+        from google.auth.transport.requests import Request
+        from google.oauth2 import service_account
+
+        creds_path = _resolve_creds_path()
+        if creds_path is None:
+            raise RuntimeError("GOOGLE_APPLICATION_CREDENTIALS not found in env or ~/.hermes/.env")
+        info = json.loads(creds_path.read_text(encoding="utf-8"))
+        self.project_id = info["project_id"]
+        self.model = model
+        self.location = location
+        self._requests = requests
+        self._request_adapter = Request()
+        self._creds = service_account.Credentials.from_service_account_info(
+            info, scopes=["https://www.googleapis.com/auth/cloud-platform"]
+        )
+
+    def _endpoint(self) -> str:
+        return (
+            f"https://{self.location}-aiplatform.googleapis.com/v1/"
+            f"projects/{self.project_id}/locations/{self.location}/"
+            f"publishers/google/models/{self.model}:generateContent"
+        )
+
+    def _call(self, prompt: str, gen_cfg: Dict[str, Any]) -> Dict[str, Any]:
+        if not self._creds.valid:
+            self._creds.refresh(self._request_adapter)
+        resp = self._requests.post(
+            self._endpoint(),
+            headers={"Authorization": f"Bearer {self._creds.token}"},
+            json={
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": gen_cfg,
+            },
+            timeout=60,
+        )
+        if not resp.ok:
+            raise RuntimeError(f"Vertex AI HTTP {resp.status_code}: {resp.text[:300]}")
+        return resp.json()
+
+    def generate_with_logprobs(self, prompt: str, max_tokens: int = 256) -> List[TokenLogprobItem]:
+        cfg = {
+            "temperature": 0.0,
+            "maxOutputTokens": max_tokens,
+            "responseLogprobs": True,
+            "logprobs": 2,
+            "thinkingConfig": {"thinkingBudget": 0},
+        }
+        data = self._call(prompt, cfg)
+        cand = (data.get("candidates") or [{}])[0]
+        return parse_vertex_logprobs(cand.get("logprobsResult") or {})
+
+    def complete(self, prompt: str, temperature: float = 0.2, max_tokens: int = 512) -> str:
+        cfg = {
+            "temperature": temperature,
+            "maxOutputTokens": max_tokens,
+            "thinkingConfig": {"thinkingBudget": 0},
+        }
+        data = self._call(prompt, cfg)
+        cand = (data.get("candidates") or [{}])[0]
+        parts = (cand.get("content") or {}).get("parts") or []
+        return "".join(str(p.get("text", "")) for p in parts)
+
+
+class OpenAIBackend:
+    def __init__(self, model: str = "gpt-4o-mini") -> None:
+        from openai import OpenAI
+
+        self.client = OpenAI()
+        self.model = model
+
+    def generate_with_logprobs(self, prompt: str, max_tokens: int = 140) -> List[TokenLogprobItem]:
+        resp = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            logprobs=True,
+            top_logprobs=2,
+            max_tokens=max_tokens,
+            temperature=0.0,
+        )
+        items: List[TokenLogprobItem] = []
+        for item in resp.choices[0].logprobs.content:
+            top = [TopToken(token=t.token, logprob=t.logprob) for t in (item.top_logprobs or [])]
+            items.append(TokenLogprobItem(token=item.token, top_logprobs=top))
+        return items
+
+    def complete(self, prompt: str, temperature: float = 0.2, max_tokens: int = 512) -> str:
+        resp = self.client.chat.completions.create(
+            model=self.model,
+            messages=[{"role": "user", "content": prompt}],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+        return resp.choices[0].message.content or ""
 
 
 def _is_decision_token(tok: str) -> bool:
@@ -47,7 +200,6 @@ def find_tightest_decision_split(token_logprobs: Iterable[Any]) -> Optional[Dict
             p1, p2 = math.exp(top[0].logprob), math.exp(top[1].logprob)
             if _is_decision_token(t1) and _is_decision_token(t2):
                 gap = abs(p1 - p2)
-                # Slight priority boost for numeric/parameter splits over prose words
                 both_numeric = any(c.isdigit() for c in t1) and any(c.isdigit() for c in t2)
                 effective_gap = gap * (0.5 if both_numeric else 1.0)
                 if best is None or effective_gap < best["effective_gap"]:
@@ -67,15 +219,19 @@ def find_tightest_decision_split(token_logprobs: Iterable[Any]) -> Optional[Dict
 
 
 def _extract_json(text: str) -> Dict[str, float]:
-    match = re.search(r"\{.*?\}", text, re.DOTALL)
-    if not match:
-        raise ValueError(f"No JSON object found in model output: {text!r}")
-    return {k: float(v) for k, v in json.loads(match.group(0)).items()}
+    matches = re.findall(r"\{[^{}]*\}", text, re.DOTALL)
+    for m in reversed(matches):
+        try:
+            obj = json.loads(m)
+            if isinstance(obj, dict) and obj:
+                return {k: float(v) for k, v in obj.items()}
+        except (ValueError, TypeError):
+            continue
+    raise ValueError(f"No valid numeric JSON object found in model output: {text!r}")
 
 
 def _complete_branch(
-    client: Any,
-    model: str,
+    backend: ForkLLMBackend,
     base_prompt: str,
     prefix: str,
     forced_token: str,
@@ -83,31 +239,20 @@ def _complete_branch(
 ) -> Dict[str, float]:
     prompt = (
         f"{base_prompt}\n\n"
-        f"Continue directly from this exact reasoning prefix:\n"
+        f"Continue from this exact reasoning prefix:\n"
         f"{prefix}{forced_token}\n\n"
-        f"End with a single JSON object containing numeric keys: {keys_hint}."
+        f"IMPORTANT: Do NOT write a long derivation. Write at most 2 short sentences, "
+        f"then immediately output a single JSON object containing numeric keys: {keys_hint}."
     )
-    resp = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": prompt}],
-        temperature=0.2,
-    )
-    return _extract_json(resp.choices[0].message.content or "")
+    return _extract_json(backend.complete(prompt, temperature=0.2, max_tokens=2048))
 
 
-def _run_fork(client: Any, model: str, base_prompt: str, keys_hint: str, grade_fn: Any) -> None:
-    seed = client.chat.completions.create(
-        model=model,
-        messages=[{"role": "user", "content": base_prompt}],
-        logprobs=True,
-        top_logprobs=2,
-        max_tokens=140,
-        temperature=0.0,
-    )
-    split = find_tightest_decision_split(seed.choices[0].logprobs.content)
+def _run_fork(backend: ForkLLMBackend, base_prompt: str, keys_hint: str, grade_fn: Any) -> None:
+    items = backend.generate_with_logprobs(base_prompt, max_tokens=200)
+    split = find_tightest_decision_split(items)
     if split is None:
         print("No non-stopword split found; running single completion.")
-        params = _complete_branch(client, model, base_prompt, "", "", keys_hint)
+        params = _complete_branch(backend, base_prompt, "", "", keys_hint)
         print(f"Single -> params={params} | {grade_fn(params)}")
         return
 
@@ -116,11 +261,11 @@ def _run_fork(client: Any, model: str, base_prompt: str, keys_hint: str, grade_f
         f"vs '{split['token_b']}' ({split['prob_b']:.0%})\n"
     )
     for label, tok in [("Branch A", split["token_a"]), ("Branch B", split["token_b"])]:
-        params = _complete_branch(client, model, base_prompt, split["prefix"], tok, keys_hint)
+        params = _complete_branch(backend, base_prompt, split["prefix"], tok, keys_hint)
         print(f"{label} ('{tok}') -> params={params} | {grade_fn(params)}")
 
 
-def run_textbook(client: Any, model: str) -> None:
+def run_textbook(backend: ForkLLMBackend) -> None:
     base_prompt = (
         "Design a 2-burn orbital transfer from circular orbit r=1.0 to r=2.0 (mu=1.0). "
         "Briefly reason about whether to use a direct Hohmann transfer or an off-angle radial burn, "
@@ -128,20 +273,18 @@ def run_textbook(client: Any, model: str) -> None:
     )
     keys_hint = 'dv1, angle1, coast, dv2. Example: {"dv1": 0.15, "angle1": 0.0, "coast": 5.7, "dv2": 0.12}'
     _run_fork(
-        client,
-        model,
+        backend,
         base_prompt,
         keys_hint,
         lambda p: f"physics_score={simulate_transfer(**p):.4f}",
     )
 
 
-def run_blind(client: Any, model: str) -> None:
+def run_blind(backend: ForkLLMBackend) -> None:
     world = BlindPhysicsWorld(r_start=1.35, r_target=2.70, mu=1.8, seed=42)
     binding = infer_blind_binding(world)
     schema = learn_compressed_schema(seed=0)
 
-    # Probe telemetry summary (no physics labels, no target/score)
     probe_lines = []
     for ch in range(4):
         u = [0.0, 0.0, 0.0, 0.0]
@@ -183,29 +326,35 @@ def run_blind(client: Any, model: str) -> None:
         return f"score={out.score:.4f} solved={out.solved}"
 
     print("=== 1. Uncompressed Blind LLM Fork ===")
-    _run_fork(client, model, uncompressed_prompt, keys_hint, grade)
+    _run_fork(backend, uncompressed_prompt, keys_hint, grade)
     print("\n=== 2. Compressed-Schema + Blind-Binding LLM Fork ===")
-    _run_fork(client, model, compressed_prompt, keys_hint, grade)
+    _run_fork(backend, compressed_prompt, keys_hint, grade)
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description="GlyphCode v8 LLM Uncertainty-Fork Runner")
+    p.add_argument("--provider", choices=("vertex", "openai"), default="vertex")
+    p.add_argument("--model", default=None)
+    p.add_argument("--location", default="us-central1")
     p.add_argument("--mode", choices=("blind", "textbook"), default="blind")
-    p.add_argument("--model", default="gpt-4o-mini")
     args = p.parse_args()
 
-    if not os.environ.get("OPENAI_API_KEY"):
-        print("OPENAI_API_KEY is not set.")
-        print("Run: OPENAI_API_KEY=<your-key> python3 glyph-agi-v8/llm_fork_runner.py --mode blind")
-        return 0
-
-    from openai import OpenAI
-
-    client = OpenAI()
-    if args.mode == "textbook":
-        run_textbook(client, args.model)
+    model = args.model or ("gemini-2.5-flash" if args.provider == "vertex" else "gpt-4o-mini")
+    if args.provider == "vertex":
+        if _resolve_creds_path() is None:
+            print("GOOGLE_APPLICATION_CREDENTIALS not found in env or ~/.hermes/.env.")
+            return 0
+        backend: ForkLLMBackend = VertexGeminiBackend(model=model, location=args.location)
     else:
-        run_blind(client, args.model)
+        if not os.environ.get("OPENAI_API_KEY"):
+            print("OPENAI_API_KEY is not set.")
+            return 0
+        backend = OpenAIBackend(model=model)
+
+    if args.mode == "textbook":
+        run_textbook(backend)
+    else:
+        run_blind(backend)
     return 0
 
 

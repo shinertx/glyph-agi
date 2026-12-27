@@ -29,7 +29,7 @@ python3 bench.py --full   # Full pre-registered suite (10 seeds, 100 random cont
   - `schema_transfer.py` & `SCHEMA_TRANSFER_EXPERIMENT.md` (`v7.1`): Disjoint-role relational schema transfer (`10/10` fresh-seed confirmation, `160/160` solved vs `0/160` across exact, shuffled, and random controls).
 - `glyph-agi-v8/`:
   - `physics_env.py` & `blind_physics.py`: Blind continuous-physics transfer on a 2D Newtonian orbital verifier. Discovers maneuvers on Source World A (`mu=1, r_start=1`), compresses them under two-part MDL, infers anonymous channel roles/signs/scale on unseen World B from 5 unlabeled `probe_dynamics` calls, and evaluates under a strict 25-try budget (`39/40` solved across 10 seeds at `1.51` mean tries vs `0/40` No-Vocabulary, `3/40` Shuffled, `11/40` Best-random).
-  - `llm_fork_runner.py`: Logprob uncertainty-forking LLM runner with stopword/decision-token filtering (`--mode blind` or `--mode textbook`). Requires `OPENAI_API_KEY`.
+  - `llm_fork_runner.py`: Logprob uncertainty-forking LLM runner with stopword/decision-token filtering (`--mode blind` or `--mode textbook`). Defaults to Vertex AI (`gemini-2.5-flash` with `responseLogprobs=True`), with `--provider openai` also supported.
   - *What's still missing in `v8`:* World B shares the same underlying inverse-square gravity law as World A (testing scale/channel-blind transfer, not cross-law transfer like drag or 3-body yet).
 
 ## Next Experiment (`v7.2` — Open Falsification Target)
