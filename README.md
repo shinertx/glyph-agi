@@ -32,6 +32,12 @@ python3 bench.py --full   # Full pre-registered suite (10 seeds, 100 random cont
   - `physics_env.py` & `blind_physics.py`: Blind continuous-physics transfer on a 2D Newtonian orbital verifier. Discovers maneuvers on Source World A (`mu=1, r_start=1`), compresses them under two-part MDL, infers anonymous channel roles/signs/`mu`/`r_start` on unseen World B from 5 unlabeled `probe_dynamics` calls, and evaluates under a strict 25-try budget (`39/40` solved across 10 seeds at `1.51` mean tries vs `0/40` No-Vocabulary, `3/40` Shuffled, `11/40` Best-random).
   - `cross_law_physics.py` (`v8.1`): Cross-law transfer from pure 2-body World A to World B with quadratic drag + 3-body gravitational perturbation (`40`-try budget, `10` seeds). Zero-shot rescaling collapsed to `0/40`, 4D adapted `GlyphCode` solved `28/40` (`70%`, `mean_tries=15.00`) vs `0/40` No-Vocabulary, `3/40` Shuffled, and `13/40` Best-random (`VERDICT: FAIL` against the `80%` gate, showing frozen 2-body schemas need a residual dynamics/correction term to clear `80%+` under new force laws).
   - `llm_fork_runner.py`: Logprob uncertainty-forking LLM runner with stopword/decision-token filtering (`--mode blind` or `--mode textbook`). Defaults to Vertex AI (`gemini-2.5-flash` with `responseLogprobs=True`), with `--provider openai` also supported.
+- `glyph-agi-arc/`:
+  - Uncherry-picked head-to-head on the first 20 official `fchollet/ARC-AGI` evaluation tasks (`00576224` through `0e671a1a`):
+    - **Pure Zero-Data `GlyphCode` MDL** (`arc_mdl_solver.py`, 16 generic grid primitives, zero LLM, zero training data): **`1/20`** (`0c786b71` via `rot180 -> mirror_h_concat -> mirror_v_concat` in `10.69s` — a task `gemini-2.5-flash` failed).
+    - **Raw `gemini-2.5-flash` Direct** (`arc_llm_bench.py`, `thinkingBudget=0`): **`2/20`** (`00576224`, `0607ce86`).
+    - **`GlyphCode` MDL + Verifier + `gemini-2.5-flash`** (`thinkingBudget=0`, 1 refinement round): **`1/20`** (`00576224`, `train_verified=1/20`).
+    - *Honest takeaway:* Pure zero-data MDL beats raw `gemini-2.5-flash` on pure geometric compositions (`0c786b71`), while `19/20` tasks require richer object/connected-component primitives (for zero-data MDL) or thinking-enabled program synthesis (for the LLM).
 
 ## Next Open Targets
 
