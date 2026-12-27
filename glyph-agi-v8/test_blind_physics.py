@@ -109,6 +109,19 @@ class TestBlindPhysics(unittest.TestCase):
         self.assertEqual(split["token_a"], "Hohmann")
         self.assertEqual(split["token_b"], "radial")
 
+    def test_drag_and_perturber_alter_trajectory(self) -> None:
+        dv1 = math.sqrt(1.0) * (math.sqrt(2.0 * 2.0 / 3.0) - 1.0)
+        dv2 = math.sqrt(1.0 / 2.0) * (1.0 - math.sqrt(2.0 * 1.0 / 3.0))
+        coast = math.pi * math.sqrt(((1.0 + 2.0) / 2.0) ** 3)
+        base = simulate_orbit(dv1, 0.0, coast, dv2, r_start=1.0, r_target=2.0, mu=1.0)
+        with_drag = simulate_orbit(dv1, 0.0, coast, dv2, r_start=1.0, r_target=2.0, mu=1.0, drag=0.02)
+        with_3body = simulate_orbit(
+            dv1, 0.0, coast, dv2, r_start=1.0, r_target=2.0, mu=1.0, perturber=(0.15, -2.5, 2.0)
+        )
+        self.assertLess(with_drag.final_r, base.final_r)
+        self.assertLess(with_drag.score, base.score)
+        self.assertNotAlmostEqual(with_3body.final_r, base.final_r, places=3)
+
 
 if __name__ == "__main__":
     unittest.main()

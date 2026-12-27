@@ -27,14 +27,13 @@ python3 bench.py --full   # Full pre-registered suite (10 seeds, 100 random cont
 - `glyph-agi-v7/`:
   - `main.py` & `BLIND_TRANSFER_EXPERIMENT.md`: Goal-free MDL vocabulary induction + dynamics-only cross-domain binding firewall (`10/10` seeds, `240/240` held-out vs `0/240` controls). *(Note: `v7/main.py` was reconstructed from `test_main.py`, `BLIND_TRANSFER_EXPERIMENT.md`, and `schema_transfer.py` after the original copy became iCloud-evicted; all other versions and `v7.1` are original.)*
   - `schema_transfer.py` & `SCHEMA_TRANSFER_EXPERIMENT.md` (`v7.1`): Disjoint-role relational schema transfer (`10/10` fresh-seed confirmation, `160/160` solved vs `0/160` across exact, shuffled, and random controls).
+  - `TWO_PART_MDL_EXPERIMENT.md` (`v7.2`): Strict two-part bit-length MDL (`--miner twopart-mdl`, zero entropy multiplier) recovered `4/4` oracle schemas on all `10/10` fresh seeds `200..209` (`160/160` vs `0/160` across all controls), confirming pure compression recovers the schemas without an extra modularity prior.
 - `glyph-agi-v8/`:
-  - `physics_env.py` & `blind_physics.py`: Blind continuous-physics transfer on a 2D Newtonian orbital verifier. Discovers maneuvers on Source World A (`mu=1, r_start=1`), compresses them under two-part MDL, infers anonymous channel roles/signs/scale on unseen World B from 5 unlabeled `probe_dynamics` calls, and evaluates under a strict 25-try budget (`39/40` solved across 10 seeds at `1.51` mean tries vs `0/40` No-Vocabulary, `3/40` Shuffled, `11/40` Best-random).
+  - `physics_env.py` & `blind_physics.py`: Blind continuous-physics transfer on a 2D Newtonian orbital verifier. Discovers maneuvers on Source World A (`mu=1, r_start=1`), compresses them under two-part MDL, infers anonymous channel roles/signs/`mu`/`r_start` on unseen World B from 5 unlabeled `probe_dynamics` calls, and evaluates under a strict 25-try budget (`39/40` solved across 10 seeds at `1.51` mean tries vs `0/40` No-Vocabulary, `3/40` Shuffled, `11/40` Best-random).
+  - `cross_law_physics.py` (`v8.1`): Cross-law transfer from pure 2-body World A to World B with quadratic drag + 3-body gravitational perturbation (`40`-try budget, `10` seeds). Zero-shot rescaling collapsed to `0/40`, 4D adapted `GlyphCode` solved `28/40` (`70%`, `mean_tries=15.00`) vs `0/40` No-Vocabulary, `3/40` Shuffled, and `13/40` Best-random (`VERDICT: FAIL` against the `80%` gate, showing frozen 2-body schemas need a residual dynamics/correction term to clear `80%+` under new force laws).
   - `llm_fork_runner.py`: Logprob uncertainty-forking LLM runner with stopword/decision-token filtering (`--mode blind` or `--mode textbook`). Defaults to Vertex AI (`gemini-2.5-flash` with `responseLogprobs=True`), with `--provider openai` also supported.
-  - *What's still missing in `v8`:* World B shares the same underlying inverse-square gravity law as World A (testing scale/channel-blind transfer, not cross-law transfer like drag or 3-body yet).
 
-## Next Experiment (`v7.2` — Open Falsification Target)
+## Next Open Targets
 
-Determine whether `v7.1`'s context-independence advantage is pure compression or an extra modularity prior:
-1. Replace the entropy multiplier in `schema_transfer.py` with a proper two-part MDL code charging schema definitions, concrete slot bindings, and boundary dependencies.
-2. Freeze it and run against the same fresh-seed range and controls.
-3. If pure code length cannot recover `10/10`, report honestly that compression alone failed and the modularity prior carried the result.
+1. **`v7.3` (Autonomous Slot Binding):** Remove downstream permutation enumeration in `schema_transfer.py` by learning target schema instantiations from unlabeled target dynamics.
+2. **`v8.2` (Residual Law Compression):** Learn a compact 1-step/short-horizon correction term for drag and 3-body perturbations so `v8.1` clears the `80%+` gate within a tight try budget.

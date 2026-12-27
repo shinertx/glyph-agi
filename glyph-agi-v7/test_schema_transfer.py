@@ -55,6 +55,16 @@ class SchemaTransferTests(unittest.TestCase):
         true_entropies = [schema.entropy(boundaries[p]) for p in schema.SCHEMA_TEMPLATES]
         self.assertLess(schema.entropy(boundaries[artifact]), min(true_entropies))
 
+    def test_two_part_mdl_miner_reduces_bit_cost(self):
+        source = schema.make_domain("source", schema.SOURCE_NAMES, 10_000)
+        target = schema.make_domain("target", schema.TARGET_NAMES, 20_000)
+        binding = schema.infer_binding(source, target)
+        traces = schema.generate_source_traces(source, 30_000)
+        sequences = schema.canonicalize_traces(traces, binding.source_action_to_role)
+        vocab = schema.learn_two_part_mdl_schemas(sequences)
+        self.assertGreater(vocab.saved_tokens, 0)
+        self.assertEqual(len(vocab.patterns), schema.SCHEMA_COUNT)
+
 
 if __name__ == "__main__":
     unittest.main()

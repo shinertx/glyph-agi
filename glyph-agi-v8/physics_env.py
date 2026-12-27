@@ -34,6 +34,8 @@ def simulate_orbit(
     r_target: float = 2.0,
     mu: float = 1.0,
     dt: float = 0.005,
+    drag: float = 0.0,
+    perturber: Tuple[float, float, float] | None = None,
 ) -> TransferOutcome:
     """2D Newtonian verifier: transfer from circular orbit r_start to r_target."""
     x, y = float(r_start), 0.0
@@ -66,6 +68,30 @@ def simulate_orbit(
             )
         ax = -mu * x / (r2 * r)
         ay = -mu * y / (r2 * r)
+        if drag > 0.0:
+            speed_now = math.sqrt(vx * vx + vy * vy)
+            ax -= drag * speed_now * vx
+            ay -= drag * speed_now * vy
+        if perturber is not None:
+            mu2, x2, y2 = perturber
+            dx = x - x2
+            dy = y - y2
+            d2 = dx * dx + dy * dy + 1e-4
+            d = math.sqrt(d2)
+            if d < 0.15 * r_start:
+                return TransferOutcome(
+                    score=-999.0,
+                    energy_err=999.0,
+                    mom_err=999.0,
+                    fuel_cost=abs(dv1) + abs(dv2),
+                    crashed=True,
+                    solved=False,
+                    final_r=r,
+                    final_speed=math.sqrt(vx * vx + vy * vy),
+                    trace_sample=tuple(trace),
+                )
+            ax -= mu2 * dx / (d2 * d)
+            ay -= mu2 * dy / (d2 * d)
         vx += ax * dt
         vy += ay * dt
         x += vx * dt
@@ -130,11 +156,15 @@ class BlindPhysicsWorld:
         perm: Sequence[int] | None = None,
         signs: Sequence[int] | None = None,
         dt: float = 0.005,
+        drag: float = 0.0,
+        perturber: Tuple[float, float, float] | None = None,
     ) -> None:
         self.r_start = float(r_start)
         self.r_target = float(r_target)
         self.mu = float(mu)
         self.dt = float(dt)
+        self.drag = float(drag)
+        self.perturber = perturber
         self.eval_count = 0
         self.probe_count = 0
 
@@ -201,6 +231,18 @@ class BlindPhysicsWorld:
                 break
             ax = -self.mu * x / (r2 * r)
             ay = -self.mu * y / (r2 * r)
+            if self.drag > 0.0:
+                sp = math.sqrt(vx * vx + vy * vy)
+                ax -= self.drag * sp * vx
+                ay -= self.drag * sp * vy
+            if self.perturber is not None:
+                mu2, x2, y2 = self.perturber
+                dx = x - x2
+                dy = y - y2
+                d2 = dx * dx + dy * dy + 1e-4
+                d = math.sqrt(d2)
+                ax -= mu2 * dx / (d2 * d)
+                ay -= mu2 * dy / (d2 * d)
             vx += ax * self.dt
             vy += ay * self.dt
             x += vx * self.dt
@@ -240,4 +282,6 @@ class BlindPhysicsWorld:
             r_target=self.r_target,
             mu=self.mu,
             dt=self.dt,
+            drag=self.drag,
+            perturber=self.perturber,
         )

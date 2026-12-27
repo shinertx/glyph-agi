@@ -317,6 +317,85 @@ def learn_context_independent_schemas(
     )
 
 
+def _model_bits(patterns: Sequence[Pattern], max_schemas: int) -> float:
+    bits = math.log2(max_schemas + 1)
+    max_len = max(SCHEMA_LENGTHS)
+    for pattern in patterns:
+        bits += math.log2(max_len) + len(pattern) * math.log2(pattern_slots(pattern))
+    return bits
+
+
+def _encoded_sequence_bits(sequence: Fragment, patterns: Sequence[Pattern]) -> float:
+    n_roles = len(SOURCE_ROLES)
+    op_bits = math.log2(n_roles + len(patterns))
+    use_bits = [op_bits + math.log2(math.perm(n_roles, pattern_slots(p))) for p in patterns]
+    costs = [0.0] + [1e18] * len(sequence)
+    for end in range(1, len(sequence) + 1):
+        best = costs[end - 1] + op_bits
+        for idx, pattern in enumerate(patterns):
+            start = end - len(pattern)
+            if start >= 0 and schema_match(sequence[start:end], pattern):
+                cand = costs[start] + use_bits[idx]
+                if cand < best:
+                    best = cand
+        costs[end] = best
+    return costs[-1]
+
+
+def _two_part_total_bits(
+    sequences: Sequence[Fragment],
+    patterns: Sequence[Pattern],
+    max_schemas: int,
+) -> float:
+    return _model_bits(patterns, max_schemas) + sum(
+        _encoded_sequence_bits(seq, patterns) for seq in sequences
+    )
+
+
+def learn_two_part_mdl_schemas(
+    sequences: Sequence[Fragment],
+    max_schemas: int = SCHEMA_COUNT,
+) -> SchemaVocabulary:
+    """Strict two-part MDL bit-length minimization L(H) + L(D | H) with no entropy prior."""
+    counts, _ = schema_statistics(sequences)
+    candidates_ranked = []
+    for pattern, count in counts.items():
+        per_use_saving = len(pattern) - (1 + pattern_slots(pattern))
+        gain = count * per_use_saving - (len(pattern) + 1)
+        if gain > 0:
+            candidates_ranked.append((gain, count, len(pattern), pattern))
+    candidates_ranked.sort(reverse=True)
+    pool = [row[-1] for row in candidates_ranked[:40]]
+
+    bits_before = _two_part_total_bits(sequences, (), max_schemas)
+    chosen: List[Pattern] = []
+    current_bits = bits_before
+
+    while len(chosen) < max_schemas:
+        best_pattern: Pattern | None = None
+        best_bits = current_bits
+        for cand in pool:
+            if cand in chosen:
+                continue
+            trial = tuple(chosen) + (cand,)
+            trial_bits = _two_part_total_bits(sequences, trial, max_schemas)
+            if trial_bits < best_bits - 1e-6:
+                best_bits = trial_bits
+                best_pattern = cand
+        if best_pattern is None:
+            break
+        chosen.append(best_pattern)
+        current_bits = best_bits
+
+    return SchemaVocabulary(
+        "two-part MDL relational schemas",
+        tuple(chosen),
+        tuple(),
+        round(bits_before),
+        round(current_bits),
+    )
+
+
 def frequent_exact_vocabulary(sequences: Sequence[Fragment]) -> SchemaVocabulary:
     counts: Counter = Counter()
     for sequence in sequences:
@@ -552,11 +631,12 @@ def run_seed(seed: int, random_count: int, miner: str = "plain") -> SeedResult:
     binding = infer_binding(source, target)
     raw = generate_source_traces(source, 30_000 + seed)
     source_sequences = canonicalize_traces(raw, binding.source_action_to_role)
-    learned = (
-        learn_context_independent_schemas(source_sequences)
-        if miner == "context"
-        else learn_schemas(source_sequences)
-    )
+    if miner == "context":
+        learned = learn_context_independent_schemas(source_sequences)
+    elif miner == "twopart-mdl":
+        learned = learn_two_part_mdl_schemas(source_sequences)
+    else:
+        learned = learn_schemas(source_sequences)
 
     calibration_tasks, calibration_roles = generate_tasks(
         target, 40_000 + seed, CALIBRATION_TASK_COUNT, 3, source_sequences, "calibration"
@@ -700,7 +780,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", type=int, default=10)
     parser.add_argument("--random-schemas", type=int, default=50)
-    parser.add_argument("--miner", choices=("plain", "context"), default="plain")
+    parser.add_argument("--miner", choices=("plain", "context", "twopart-mdl"), default="plain")
     parser.add_argument("--seed-offset", type=int, default=0)
     return parser.parse_args()
 
