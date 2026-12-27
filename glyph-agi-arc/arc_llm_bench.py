@@ -67,28 +67,42 @@ class VertexGeminiClient:
         )
 
     def complete(self, prompt: str, temperature: float = 0.2, max_tokens: Optional[int] = None) -> str:
+        host = (
+            "aiplatform.googleapis.com"
+            if self.location == "global"
+            else f"{self.location}-aiplatform.googleapis.com"
+        )
         url = (
-            f"https://{self.location}-aiplatform.googleapis.com/v1/"
+            f"https://{host}/v1/"
             f"projects/{self.project_id}/locations/{self.location}/"
             f"publishers/google/models/{self.model}:generateContent"
         )
         tok_limit = self.default_max_tokens if max_tokens is None else int(max_tokens)
+        gen_cfg: Dict[str, Any] = {
+            "temperature": temperature,
+            "maxOutputTokens": tok_limit,
+        }
+        if self.thinking_budget >= 0:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": self.thinking_budget}
+
         for attempt in range(2):
             if not self._creds.valid:
                 self._creds.refresh(self._request_adapter)
-            resp = self._requests.post(
-                url,
-                headers={"Authorization": f"Bearer {self._creds.token}"},
-                json={
-                    "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                    "generationConfig": {
-                        "temperature": temperature,
-                        "maxOutputTokens": tok_limit,
-                        "thinkingConfig": {"thinkingBudget": self.thinking_budget},
+            try:
+                resp = self._requests.post(
+                    url,
+                    headers={"Authorization": f"Bearer {self._creds.token}"},
+                    json={
+                        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                        "generationConfig": gen_cfg,
                     },
-                },
-                timeout=90,
-            )
+                    timeout=120,
+                )
+            except self._requests.Timeout:
+                if attempt == 0:
+                    time.sleep(2.0)
+                    continue
+                raise
             if resp.status_code == 429 and attempt == 0:
                 time.sleep(2.0)
                 continue
@@ -307,12 +321,14 @@ def solve_glyph_mdl(
 def run_benchmark(
     data_dir: Path = DATA_DIR,
     model: str = "gemini-2.5-flash",
+    location: str = "us-central1",
     thinking_budget: int = 2048,
     max_tokens: int = 4096,
     out_path: Path = RESULTS_PATH,
 ) -> int:
     client = VertexGeminiClient(
         model=model,
+        location=location,
         thinking_budget=thinking_budget,
         default_max_tokens=max_tokens,
     )
@@ -352,6 +368,7 @@ def run_benchmark(
 
     summary = {
         "model": model,
+        "location": location,
         "thinking_budget": thinking_budget,
         "max_tokens": max_tokens,
         "task_count": len(paths),
@@ -361,7 +378,7 @@ def run_benchmark(
         "tasks": rows,
     }
     out_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
-    print(f"\n=== ARC-AGI Eval-20 Summary (thinkingBudget={thinking_budget}) ===")
+    print(f"\n=== ARC-AGI Eval-20 Summary (model={model}, location={location}, thinkingBudget={thinking_budget}) ===")
     print(f"Raw {model} (Direct):             {direct_solved}/{len(paths)}")
     print(f"GlyphCode MDL + Verifier + {model}: {mdl_test_solved}/{len(paths)} (train_verified={mdl_train_verified}/{len(paths)})")
     return 0
@@ -371,6 +388,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description="ARC-AGI Eval-20 Head-to-Head Vertex Benchmark")
     p.add_argument("--data-dir", type=Path, default=DATA_DIR)
     p.add_argument("--model", default="gemini-2.5-flash")
+    p.add_argument("--location", default="us-central1")
     p.add_argument("--thinking-budget", type=int, default=2048)
     p.add_argument("--max-tokens", type=int, default=4096)
     p.add_argument("--out", type=Path, default=RESULTS_PATH)
@@ -378,6 +396,7 @@ def main() -> int:
     return run_benchmark(
         data_dir=args.data_dir,
         model=args.model,
+        location=args.location,
         thinking_budget=args.thinking_budget,
         max_tokens=args.max_tokens,
         out_path=args.out,

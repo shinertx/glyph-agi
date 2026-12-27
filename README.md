@@ -40,6 +40,10 @@ python3 bench.py --full   # Full pre-registered suite (10 seeds, 100 random cont
     - **With thinking enabled (`thinkingBudget=2048`, `max_tokens=4096`, `results_eval20_thinking.json`):**
       - **Raw `gemini-2.5-flash` Direct:** **`5/20`** (`25%`: `00576224`, `009d5c81`, `0607ce86`, `0b17323b`, `0c786b71`).
       - **`GlyphCode` MDL + Verifier + `gemini-2.5-flash`:** **`6/20`** (`30%`: `00576224`, `009d5c81`, `00dbd492`, `070dd51e`, `0b17323b`, `0bb8deee`; `train_verified=6/20`, 100% test precision on verified programs, solving 3 tasks Direct missed; `8/20` combined).
+    - **On `gemini-helium` (`location=global`, native default thinking, `results_eval20_helium.json`):**
+      - **Raw `gemini-helium` Direct:** **`13/20`** (`65%`).
+      - **`GlyphCode` MDL + Verifier + `gemini-helium`:** **`13/20`** (`65%`, `train_verified=13/20`, 100% test precision on verified programs).
+      - **Combined Union (`Direct` ∪ `GlyphCode MDL + Verifier`):** **`16/20`** (`80%`), with `GlyphCode` solving 3 tasks Direct missed (`070dd51e`, `08573cc6`, `0d87d2a6`) and Direct solving 3 tasks `GlyphCode` missed (`009d5c81`, `0607ce86`, `0a1d4ef5`).
     - *Honest takeaway:* Turning thinking on lifted `GlyphCode MDL + Verifier` from `1/20` to `6/20` (`30%`), beating raw `gemini-2.5-flash` (`5/20`) on the exact same 20 tasks with zero overfitting on train-verified programs.
 
 ## Next Open Targets
