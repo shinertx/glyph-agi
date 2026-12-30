@@ -1,13 +1,5 @@
 # AGENTS.md
 
-<!-- CODEX_PROJECT_ROUTER_POINTER_START -->
-## Project Router
-
-- This is project-local instruction scope. Read `/Users/benjijmac/WORKSPACE_INDEX.md` for global operating rules before substantive project work.
-- Project routing lives in `/Users/benjijmac/workspace-audits/PROJECT_REGISTRY.json`; the readable map is `/Users/benjijmac/workspace-audits/PROJECT_CONVERSATION_MAP.md`.
-- This file only adds local repo/workspace instructions. More specific local instructions still win inside this folder.
-- Do not create competing project maps or move/delete folders from this local adapter.
-<!-- CODEX_PROJECT_ROUTER_POINTER_END -->
 ## Project
 
 GlyphCode — symbolic program synthesis under compression pressure. AGI research, not a product.
